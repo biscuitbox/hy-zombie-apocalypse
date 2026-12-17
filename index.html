@@ -29,6 +29,8 @@
     .wobble { animation: wobble 2.6s ease-in-out infinite; }
     @media (prefers-reduced-motion: reduce) { .wobble { animation: none; } }
     ::-webkit-scrollbar { width: 8px; } ::-webkit-scrollbar-thumb { background: #334155; border-radius: 9999px; }
+    /* 과학 도구상자에 넣었을 때: 플레이 중에는 '도구상자로' 버튼이 점수판을 가리지 않게 숨김 */
+    body.hy-playing .toolbox-back-link { display: none !important; }
   </style>
 </head>
 <body class="relative w-screen h-screen overflow-hidden">
@@ -3458,6 +3460,8 @@ const HY = (() => {
     render();
     const dock = ['FIGHT', 'MOVE', 'WAVECLEAR', 'WARMUP'].includes(game.state) && !game.paused;
     if (dock === $('guardDock').classList.contains('hidden')) $('guardDock').classList.toggle('hidden', !dock);
+    const playing = !['HOME', 'LOADING'].includes(game.state) && $('homeModal').classList.contains('hidden');
+    if (playing !== document.body.classList.contains('hy-playing')) document.body.classList.toggle('hy-playing', playing);
     requestAnimationFrame(loop);
   }
   async function boot() {

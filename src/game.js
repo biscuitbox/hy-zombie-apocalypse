@@ -2091,6 +2091,8 @@
     render();
     const dock = ['FIGHT', 'MOVE', 'WAVECLEAR', 'WARMUP'].includes(game.state) && !game.paused;
     if (dock === $('guardDock').classList.contains('hidden')) $('guardDock').classList.toggle('hidden', !dock);
+    const playing = !['HOME', 'LOADING'].includes(game.state) && $('homeModal').classList.contains('hidden');
+    if (playing !== document.body.classList.contains('hy-playing')) document.body.classList.toggle('hy-playing', playing);
     requestAnimationFrame(loop);
   }
   async function boot() {
