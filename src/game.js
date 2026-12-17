@@ -462,14 +462,14 @@
     return { x, y, s, t, Hpx, d };
   }
   function aimX(pi) { return opt.coop ? (pi ? W * rand(0.58, 0.86) : W * rand(0.14, 0.42)) : W * rand(0.3, 0.7); }
-  function spawnProj(type, src, tx, ty, pi) {
+  function spawnProj(type, src, tx, ty, pi, spdMul = 1) {
     const Pj = PROJ[type]; if (!Pj) return;
     const g = geom(src);
     if (pi == null) pi = halfOf(g.x);
     const fx = g.x + (src.flip ? -1 : 1) * g.Hpx * 0.12, fy = g.y - g.Hpx * 0.62 - src.air * g.Hpx;
     game.ents.push({
       id: uid++, kind: 'proj', type, P: Pj, art: IMG[type], d: g.d, d0: g.d, x0: fx, y0: fy, pi,
-      tx: tx ?? aimX(pi), ty: ty ?? H * rand(0.42, 0.62), rot: Pj.petal ? rand(0, TAU) : 0, vr: Pj.petal ? rand(-4, 4) : rand(-9, 9), hit: {}, src: src.id, x: fx, y: fy, r: 10, t: 0
+      tx: tx ?? aimX(pi), ty: ty ?? H * rand(0.42, 0.62), rot: Pj.petal ? rand(0, TAU) : 0, vr: Pj.petal ? rand(-4, 4) : rand(-9, 9), hit: {}, src: src.id, x: fx, y: fy, r: 10, t: 0, spdMul
     });
   }
   function spawnGimmick() {
@@ -526,7 +526,7 @@
   function resetRun() {
     P[0] = mkPlayer(0); P[1] = mkPlayer(1);
     game.maxHp = opt.coop ? 8 : 6; game.hp = game.maxHp;
-    Object.assign(game, { startAt: now(), elapsed: 0, route: [], killsTotal: 0, rescuedTotal: 0 });
+    Object.assign(game, { startAt: now(), elapsed: 0, route: [], killsTotal: 0, rescuedTotal: 0, throwHint: false });
   }
   function clearField() {
     game.ents = []; game.halves = []; game.splats = []; game.goo = []; game.orbs = []; game.scratches = []; game.rings = []; game.timers = [];
@@ -731,6 +731,7 @@
       comboUp(pi);
       if (e.atk && !isBoss) { e.atk = null; e.atkCd = 1.0; addScore(pi, 150, hs.cx, hs.top - 30, '카운터!', '#fbbf24'); }
       if (e.cast && !isBoss) { e.cast = null; e.skillCd = 4; popup(hs.cx, hs.top - 10, '기술 저지!', '#a5f3fc', 24); }
+      if (e.thr) { e.thr = null; e.throwCd = 1.8; addScore(pi, 150, hs.cx, hs.top - 30, '투척 저지!', '#fdba74'); }
       if (head && !isBoss) popup(r.px, r.py - 30, '크리티컬!', '#fb7185', 26);
       if (game.state === 'WARMUP') game.warmCuts++;
       if (e.hp <= 0) killMon(e, g, ang, r.px, r.py, pi);
@@ -867,7 +868,7 @@
       sfx.parry(false); sfx.boom(); game.shake = 18; game.freeze = 3.2; burst(e.x, e.y, '#7dd3fc', 40, 1.4);
       let n = 0;
       game.ents.filter((m) => m.kind === 'mon' && !m.ally).forEach((m) => {
-        m.stun = 3.4; m.atk = null; m.cast = null; if (m.elite || m.cfg.move === 'boss') return; m.shield = false;
+        m.stun = 3.4; m.atk = null; m.cast = null; m.thr = null; if (m.elite || m.cfg.move === 'boss') return; m.shield = false;
         m.hp -= 2; if (m.hp <= 0 && n < 8) { const g = geom(m); killMon(m, g, 0.4, g.x, g.y - g.Hpx * 0.5, pi); n++; }
       });
       game.ents = game.ents.filter((x) => x.kind !== 'proj' && x.kind !== 'root');
@@ -926,7 +927,7 @@
         if (m.kind !== 'mon' || m.ally) return;
         const boss = m.cfg.move === 'boss';
         if (boss && m.binv > 0) return;
-        m.stun = boss ? 1.4 : 2.4; m.atk = null; m.cast = null; m.kv += boss ? 0.2 : 1.1;
+        m.stun = boss ? 1.4 : 2.4; m.atk = null; m.cast = null; m.thr = null; m.kv += boss ? 0.2 : 1.1;
         if (m.shield) { m.shield = false; m.shieldRegen = m.elite ? 7 : 0; }
       });
       if (kind === 'proj' && src && src.kind === 'proj' && !src.P.petal) {
@@ -935,7 +936,7 @@
       }
     } else {
       game.parryFlash = 0.5; game.shake = 9; p.score += 220; p.energy = Math.min(E_MAX, p.energy + 25);
-      if (src && src.kind === 'mon') { src.stun = src.cfg.move === 'boss' ? 0.6 : 1.3; src.kv += 0.6; if (src.shield && !src.elite) src.shield = false; }
+      if (src && src.kind === 'mon') { src.thr = null; src.stun = src.cfg.move === 'boss' ? 0.6 : 1.3; src.kv += 0.6; if (src.shield && !src.elite) src.shield = false; }
       popup(halfCX(pi), H * 0.44, '🙅 X-가드 방어! +220', '#34d399', 28);
     }
   }
@@ -982,6 +983,17 @@
   const maxAttackers = () => (game.state === 'WARMUP' ? 1 : (game.leg < 2 ? 2 : 3) + (opt.coop ? 1 : 0));
   const farF = (e) => 1 + 0.5 * Math.max(0, e.d - 1.5);
 
+  // 날아오는 중인 투사체 + 던지려고 자세 잡는 좀비 수 (한꺼번에 너무 몰리지 않게)
+  const incoming = () => game.ents.filter((x) => (x.kind === 'proj' && !x.reflect && !x.P.petal) || (x.kind === 'mon' && x.thr)).length;
+  const maxIncoming = () => (game.state === 'WARMUP' ? 1 : (game.leg < 2 ? 2 : 3) + (opt.coop ? 2 : 0));
+  function startThrow(e) {
+    e.thr = { t: 0, dur: e.elite ? 0.5 : e.warm ? 0.9 : 0.62, pi: halfOf(geom(e).x) };
+    sfx.warn();
+    if (!game.throwHint && game.state !== 'WARMUP') {
+      game.throwHint = true;
+      popup(W * 0.5, H * 0.22, '⚽ 공·원반을 든 좀비는 던지거나 차요! 날아오면 X-가드!', '#fdba74', 28);
+    }
+  }
   function updateMon(e, dt) {
     const c = e.cfg, mv = c.move;
     e.t += dt;
@@ -1036,7 +1048,7 @@
       if (e.mode === 'rush') { e.d = Math.max(e.dStop, e.d - 3.2 * dt); if (e.d <= e.dStop) { e.mode = 'go2'; e.atkCd = 0; e.windup = 0.45; } return; }
     }
     // 걷기 (디뎠다 멈칫하는 서지 리듬)
-    if (mv !== 'fly' && mv !== 'ghost' && !e.atk && !e.cast && e.hold <= 0) {
+    if (mv !== 'fly' && mv !== 'ghost' && !e.atk && !e.cast && !e.thr && e.hold <= 0) {
       const hz = mv === 'run' ? 2.7 : mv === 'brute' ? 0.95 : mv === 'boss' ? 0.7 : mv === 'ambush' ? 3.2 : 1.55;
       const prev = Math.sin(e.phase);
       e.phase += dt * hz * Math.PI * (game.tempo > 0 ? 1.4 : 1);
@@ -1046,17 +1058,24 @@
       e.lat = mv === 'run' ? Math.sin(e.t * 3.1 + e.phase) * 0.22 : Math.sin(e.t * 0.9 + e.phase) * 0.05;
     } else if (e.hold > 0) e.hold -= dt;
 
-    // 투척
-    if (c.proj && mv !== 'leap' && !e.atk && !e.cast && (mv === 'boss' || (e.d < e.k * 0.8 && e.d > 1.8))) {
+    // 투척·킥: 예고 자세 → 발사. 멀리서도, 코앞에 붙어서도 던진다 (가드 유도)
+    if (e.thr) {
+      e.thr.t += dt;
+      if (e.thr.t >= e.thr.dur) {
+        const pi = e.thr.pi; e.thr = null; e.hold = 0.3; e.lunge = 0.2;
+        spawnProj(c.proj, e, null, null, pi, e.d < 2.2 ? 0.6 : 1); sfx.whoosh(1.2);
+      }
+    } else if (c.proj && mv !== 'leap' && !e.atk && !e.cast && (mv === 'boss' || e.d < e.k * 0.85)) {
       e.throwCd -= dt;
       if (e.throwCd <= 0) {
-        e.throwCd = mv === 'boss' ? [3.2, 3.8, 2.6][e.bp - 1] : rand(2.8, 4.2) * (e.elite ? 0.6 : 1);
-        e.hold = 0.35; spawnProj(c.proj, e);
+        if (mv === 'boss') { e.throwCd = [3.2, 3.8, 2.6][e.bp - 1]; e.hold = 0.35; spawnProj(c.proj, e); }
+        else if (incoming() >= maxIncoming()) e.throwCd = 0.5;
+        else { e.throwCd = rand(1.7, 2.8) * (e.elite ? 0.7 : 1); startThrow(e); }
       }
     }
     // 스킬 (음파 · 드럼 · 플래시 · 독가스 · 템포 · 소환)
     const skills = e.elite ? e.elite.skills : (c.skill ? [c.skill] : []);
-    if (skills.length && !e.atk && e.d < (e.elite ? 3.2 : 3.0)) {
+    if (skills.length && !e.atk && !e.thr && e.d < (e.elite ? 3.2 : 3.0)) {
       if (e.cast) {
         e.cast.t += dt;
         if (e.cast.t >= e.cast.dur) { fireSkill(e, e.cast.kind); e.cast = null; e.skillCd = e.elite ? rand(4, 6) : rand(6.5, 9); }
@@ -1074,9 +1093,11 @@
     if (mv === 'boss') bossThink(e, dt);
 
     // 근접 공격: 예고(붉은 조준선) → 타격
-    if (e.d <= e.dStop + 0.001 && !e.atk && !e.cast) {
+    if (e.d <= e.dStop + 0.001 && !e.atk && !e.cast && !e.thr) {
       e.atkCd -= dt;
-      if (e.atkCd <= 0 && attackersNow() < maxAttackers()) {
+      if (e.atkCd <= 0 && c.proj && mv !== 'boss' && Math.random() < 0.5 && incoming() < maxIncoming()) {
+        startThrow(e); e.atkCd = rand(1.5, 2.3); // 코앞에서 할퀴는 대신 공을 던지거나 찬다
+      } else if (e.atkCd <= 0 && attackersNow() < maxAttackers()) {
         e.atk = { t: 0, dur: e.windup * (mv === 'fly' ? 0.9 : 1), pi: halfOf(geom(e).x) };
         if (mv === 'fly') sfx.screech(); else sfx.groan(mv === 'brute' || mv === 'boss' ? 0.75 : rand(0.9, 1.2));
       }
@@ -1211,7 +1232,7 @@
       case 'GAMEOVER': game.stateT += rdt; return;
       case 'WARMUP':
         game.warmT -= rdt;
-        if (game.ents.filter((e) => e.kind === 'mon').length < 3) spawnMon(pick(['student_m', 'student_f', 'bat_scout']), { warm: true });
+        if (game.ents.filter((e) => e.kind === 'mon').length < 3) spawnMon(pick(['student_m', 'student_f', 'bat_scout', 'soccer_player']), { warm: true });
         if (game.warmT <= 0) { startCampaign(0); return; }
         break;
     }
@@ -1267,7 +1288,7 @@
       return;
     }
     const Pj = e.P;
-    e.d -= Pj.spd * dt;
+    e.d -= Pj.spd * (e.spdMul || 1) * dt;
     const s = 1 / Math.max(0.5, e.d), s0 = 1 / e.d0, s1 = 1 / 0.55;
     const k = clamp((s - s0) / (s1 - s0), 0, 1);
     e.x = lerp(e.x0, e.tx, k) + (Pj.curve ? Math.sin(k * Math.PI) * W * 0.12 * (e.tx > W / 2 ? -1 : 1) : 0);
@@ -1398,6 +1419,7 @@
       rot -= 0.07 * p * (e.flip ? -1 : 1); sx *= 1 + 0.07 * p; sy *= 1 + 0.07 * p;
       if (p > 0.7) rot += Math.sin(e.t * 70) * 0.025;
     }
+    if (e.thr) { const p = e.thr.t / e.thr.dur; rot += 0.13 * p * (e.flip ? -1 : 1) - (p > 0.85 ? 0.2 * (e.flip ? -1 : 1) : 0); sx *= 1 + 0.05 * p; sy *= 1 + 0.03 * p; }
     if (e.cast) { const p = e.cast.t / e.cast.dur; sx *= 1 + 0.05 * p; sy *= 1 + 0.05 * p; rot += Math.sin(e.t * 60) * 0.02 * p; }
     if (e.stun > 0) rot += Math.sin(e.t * 6) * 0.08;
     if (e.flash > 0) { sx *= 1.05; sy *= 0.95; }
@@ -1408,6 +1430,7 @@
     const ly = r.y - baseY;
     const drawX = r.flip ? -(r.x + r.w - pivX) : r.x - pivX;
     if (e.ally) { ctx.shadowColor = 'rgba(134,239,172,.95)'; ctx.shadowBlur = 22 + Math.sin(e.t * 6) * 8; }
+    else if (e.thr) { ctx.shadowColor = `rgba(251,146,60,${0.5 + 0.5 * e.thr.t / e.thr.dur})`; ctx.shadowBlur = 16 + 26 * e.thr.t / e.thr.dur; }
     else if (e.atk && pulse > 0.15) { ctx.shadowColor = `rgba(255,30,30,${0.5 + 0.5 * pulse})`; ctx.shadowBlur = 18 + 30 * pulse; }
     else if (e.elite || mv === 'boss') { ctx.shadowColor = mv === 'boss' ? (e.bp === 3 ? 'rgba(244,63,94,.9)' : 'rgba(244,114,182,.8)') : 'rgba(250,204,21,.7)'; ctx.shadowBlur = 26 + Math.sin(e.t * 5) * 8; }
     if (e.rise > 0) { ctx.beginPath(); ctx.rect(-r.w, ly - r.h, r.w * 2, r.h * 2 - e.rise * 0.6 * g.Hpx + r.h * 0.02); ctx.clip(); }
@@ -1456,6 +1479,13 @@
       for (let i = 0; i < 4; i++) { ctx.rotate(Math.PI / 2); ctx.beginPath(); ctx.moveTo(R0 + 6, 0); ctx.lineTo(R0 + 26, 0); ctx.stroke(); }
       ctx.restore();
       if (p > 0.45) tag(opt.coop ? `! ${PCOL[e.atk.pi].name}` : '!', cx, hs.top - 22, '#ff3b3b', Math.round(clamp(g.Hpx * 0.12, 26, 70)));
+    }
+    if (e.thr) { // 던지기 예고: 주황 표적이 좁혀지고 "킥!/슛!" 표시
+      const p = e.thr.t / e.thr.dur, cx = hs.cx + (e.flip ? -1 : 1) * hs.rx * 0.5, cy = hs.cy - hs.ry * 0.35;
+      const R0 = Math.min(H * 0.12, hs.rx * 0.9) * (1.6 - p);
+      ctx.save(); ctx.strokeStyle = p > 0.7 ? '#fb923c' : (opt.coop ? PCOL[e.thr.pi].main : '#fdba74'); ctx.lineWidth = 4 + p * 3; ctx.globalAlpha = 0.6 + p * 0.4;
+      ctx.setLineDash([10, 8]); ctx.beginPath(); ctx.arc(cx, cy, R0, 0, TAU); ctx.stroke(); ctx.setLineDash([]); ctx.restore();
+      tag(`${c.tl || '투척!'}${opt.coop ? ' → ' + PCOL[e.thr.pi].name : ''}`, hs.cx, hs.top - 24, '#fdba74', Math.round(clamp(g.Hpx * 0.07, 18, 38)));
     }
     if (e.cast) {
       const p = e.cast.t / e.cast.dur;
