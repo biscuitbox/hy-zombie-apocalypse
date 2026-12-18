@@ -209,45 +209,55 @@
     const ccw = (p1x, p1y, p2x, p2y, p3x, p3y) => (p3y - p1y) * (p2x - p1x) > (p2y - p1y) * (p3x - p1x);
     return ccw(ax, ay, cx, cy, dx, dy) !== ccw(bx, by, cx, cy, dx, dy) && ccw(ax, ay, bx, by, cx, cy) !== ccw(ax, ay, bx, by, dx, dy);
   }
-  // X-가드 판정: 두 팔뚝이 '몸 앞(가슴 앞)'에서 X자로 교차했을 때만 막기.
-  //  · 두 손목이 몸 중심선을 넘어 서로 반대편에 있고(손목 엇갈림),
-  //  · 두 팔꿈치는 각자 제자리 쪽·어깨 아래에 있으며,
-  //  · 팔뚝이 실제로 교차하는 점이 가슴 앞 상자 안에 있어야 함.
-  //  머리 위·허리 아래·몸 바깥에서 팔이 엇갈리거나 베다가 스치는 경우는 제외.
+  // X-가드 판정 (가슴 앞에서 둘 중 하나면 막기)
+  //  ① 크로스: 두 팔뚝이 가슴 앞 영역에서 X자로 교차
+  //  ② 삼각형: 두 손을 가슴 앞에 모으고 팔꿈치는 양옆으로 벌림 (어깨-팔꿈치-손이 △)
+  //  공통: 두 팔꿈치는 각자 제자리 쪽, 손은 몸 앞(얼굴~배꼽 위) 범위.
+  //  머리 위·허리 아래·몸 바깥에서 엇갈리거나, 한 팔이 반대편으로 휘두르며 스치는 경우는 제외.
   function chestBox(j) {
     const ls = j.lShoulder, rs = j.rShoulder;
     const span = Math.max(0.08, Math.hypot(rs.x - ls.x, rs.y - ls.y));
     const cx = (ls.x + rs.x) / 2, sy = (ls.y + rs.y) / 2;
-    return { span, cx, sy, sign: Math.sign(rs.x - ls.x) || 1, x0: cx - span * 0.62, x1: cx + span * 0.62, y0: sy - span * 0.35, y1: sy + span * 1.15 };
+    return { span, cx, sy, sign: Math.sign(rs.x - ls.x) || 1, x0: cx - span * 0.8, x1: cx + span * 0.8, y0: sy - span * 0.55, y1: sy + span * 1.45 };
   }
-  function checkXCross(j) {
+  function guardShape(j) {
     const { lElbow: le, rElbow: re, lHand: lh, rHand: rh } = j;
-    if (Math.min(le.vis, re.vis, lh.vis, rh.vis) < 0.35) return false;
-    const B = chestBox(j), { span, cx, sy, sign } = B;
+    if (Math.min(le.vis, re.vis, lh.vis, rh.vis) < 0.2) return null;
+    const B = chestBox(j), { span, cx, sign } = B;
     const side = (p) => (p.x - cx) * sign; // 음수 = 왼어깨 쪽, 양수 = 오른어깨 쪽
-    // 1) 손목 엇갈림: 왼손은 오른쪽으로, 오른손은 왼쪽으로 중심선을 넘어감
-    if (side(lh) < span * 0.04 || side(rh) > -span * 0.04) return false;
-    // 2) 팔꿈치는 각자 제자리 쪽, 어깨보다 아래 (머리 위 교차 제외)
-    if (side(le) > span * 0.15 || side(re) < -span * 0.15) return false;
-    if (le.y < sy - span * 0.1 || re.y < sy - span * 0.1) return false;
-    // 3) 두 손이 몸 앞(얼굴 아래 ~ 명치) 범위 안, 서로 가까이
-    const inFront = (p) => p.y >= sy - span * 0.55 && p.y <= sy + span * 1.25 && Math.abs(p.x - cx) <= span * 0.9;
-    if (!inFront(lh) || !inFront(rh)) return false;
-    if (Math.hypot(lh.x - rh.x, lh.y - rh.y) > span * 1.15) return false;
-    // 4) 팔뚝(팔꿈치→손 끝)이 실제로 교차하고, 교차점이 가슴 앞 상자 안
-    const ltx = lh.x + (lh.x - le.x) * 0.25, lty = lh.y + (lh.y - le.y) * 0.25;
-    const rtx = rh.x + (rh.x - re.x) * 0.25, rty = rh.y + (rh.y - re.y) * 0.25;
-    if (!segsCross(le.x, le.y, ltx, lty, re.x, re.y, rtx, rty)) return false;
-    const d1x = ltx - le.x, d1y = lty - le.y, d2x = rtx - re.x, d2y = rty - re.y;
-    const den = d1x * d2y - d1y * d2x; if (Math.abs(den) < 1e-6) return false;
-    const u = ((re.x - le.x) * d2y - (re.y - le.y) * d2x) / den;
-    const ix = le.x + d1x * u, iy = le.y + d1y * u;
-    return ix >= B.x0 && ix <= B.x1 && iy >= B.y0 && iy <= B.y1;
+    const inBox = (x, y) => x >= B.x0 && x <= B.x1 && y >= B.y0 && y <= B.y1;
+    // 팔꿈치는 각자 제자리 쪽, 어깨보다 너무 높지 않게 (머리 위 교차 제외)
+    if (side(le) > span * 0.3 || side(re) < -span * 0.3) return null;
+    if (le.y < B.y0 + span * 0.15 || re.y < B.y0 + span * 0.15) return null;
+    // 두 손 모두 가슴 앞 영역 안
+    if (!inBox(lh.x, lh.y) || !inBox(rh.x, rh.y)) return null;
+    const handGap = Math.hypot(lh.x - rh.x, lh.y - rh.y);
+    if (handGap > span * 1.3) return null;
+    // ① 크로스: 팔뚝(팔꿈치→손 끝, 조금 연장)이 교차하고 교차점이 가슴 앞
+    const ext = 0.4;
+    const ltx = lh.x + (lh.x - le.x) * ext, lty = lh.y + (lh.y - le.y) * ext;
+    const rtx = rh.x + (rh.x - re.x) * ext, rty = rh.y + (rh.y - re.y) * ext;
+    if (segsCross(le.x, le.y, ltx, lty, re.x, re.y, rtx, rty)) {
+      const d1x = ltx - le.x, d1y = lty - le.y, d2x = rtx - re.x, d2y = rty - re.y;
+      const den = d1x * d2y - d1y * d2x;
+      if (Math.abs(den) > 1e-6) {
+        const u = ((re.x - le.x) * d2y - (re.y - le.y) * d2x) / den;
+        if (inBox(le.x + d1x * u, le.y + d1y * u)) return 'cross';
+      }
+    }
+    // ② 삼각형: 두 손이 가운데에 모이고, 팔꿈치 간격이 손 간격보다 확실히 넓음
+    const mx = (lh.x + rh.x) / 2;
+    const elbowW = Math.abs(re.x - le.x);
+    if (handGap < span * 0.6 && Math.abs(mx - cx) < span * 0.5 && elbowW > span * 0.85 && elbowW > handGap + span * 0.45) return 'tri';
+    return null;
   }
-  // 베다가 순간적으로 스치는 교차는 무시: 2프레임 이상 연속(약 30ms) 유지돼야 가드
+  const checkXCross = (j) => !!guardShape(j);
+  // 베다가 순간적으로 스치는 모양은 무시: 2프레임 이상 연속 유지돼야 가드.
+  // 가드 중에는 인식이 한 프레임 끊겨도 바로 풀리지 않게 1프레임 유예.
   function stableXCross(j, pi, t) {
-    const st = motion.xc[pi] || (motion.xc[pi] = { n: 0, t0: 0 });
-    if (!checkXCross(j)) { st.n = 0; return false; }
+    const st = motion.xc[pi] || (motion.xc[pi] = { n: 0, t0: 0, miss: 0 });
+    if (!checkXCross(j)) { if (++st.miss >= 2) st.n = 0; return false; }
+    st.miss = 0;
     if (st.n++ === 0) st.t0 = t;
     return guarding(pi, t) || (st.n >= 2 && t - st.t0 >= 25);
   }
@@ -2166,7 +2176,7 @@
     loadOpt(); buildHomeUI(); bindUI(); renderLB();
     $('loadScreen').classList.add('hidden');
     game.state = 'HOME'; showHome(false);
-    window.HY_DEBUG = { checkXCross, stableXCross, game, P, STAGES, ROUTE, M, opt, IMG, BG, motion, startCampaign, startWarmup, spawnMon, spawnSurvivor, cutLine, enemyStrike, geom, monHitShape, heartOf, rootShape, pickChoice, applyModeUI, openLB, classOf, guarding, setSpeed: (v) => { timeScale = v; } };
+    window.HY_DEBUG = { checkXCross, stableXCross, guardShape, drawMirror, game, P, STAGES, ROUTE, M, opt, IMG, BG, motion, startCampaign, startWarmup, spawnMon, spawnSurvivor, cutLine, enemyStrike, geom, monHitShape, heartOf, rootShape, pickChoice, applyModeUI, openLB, classOf, guarding, setSpeed: (v) => { timeScale = v; } };
   }
   boot();
 })();
