@@ -209,16 +209,47 @@
     const ccw = (p1x, p1y, p2x, p2y, p3x, p3y) => (p3y - p1y) * (p2x - p1x) > (p2y - p1y) * (p3x - p1x);
     return ccw(ax, ay, cx, cy, dx, dy) !== ccw(bx, by, cx, cy, dx, dy) && ccw(ax, ay, bx, by, cx, cy) !== ccw(ax, ay, bx, by, dx, dy);
   }
+  // X-가드 판정: 두 팔뚝이 '몸 앞(가슴 앞)'에서 X자로 교차했을 때만 막기.
+  //  · 두 손목이 몸 중심선을 넘어 서로 반대편에 있고(손목 엇갈림),
+  //  · 두 팔꿈치는 각자 제자리 쪽·어깨 아래에 있으며,
+  //  · 팔뚝이 실제로 교차하는 점이 가슴 앞 상자 안에 있어야 함.
+  //  머리 위·허리 아래·몸 바깥에서 팔이 엇갈리거나 베다가 스치는 경우는 제외.
+  function chestBox(j) {
+    const ls = j.lShoulder, rs = j.rShoulder;
+    const span = Math.max(0.08, Math.hypot(rs.x - ls.x, rs.y - ls.y));
+    const cx = (ls.x + rs.x) / 2, sy = (ls.y + rs.y) / 2;
+    return { span, cx, sy, sign: Math.sign(rs.x - ls.x) || 1, x0: cx - span * 0.62, x1: cx + span * 0.62, y0: sy - span * 0.35, y1: sy + span * 1.15 };
+  }
   function checkXCross(j) {
-    const { lShoulder: ls, rShoulder: rs, lElbow: le, rElbow: re, lHand: lh, rHand: rh } = j;
-    const ltx = lh.x + (lh.x - le.x) * 0.3, lty = lh.y + (lh.y - le.y) * 0.3;
-    const rtx = rh.x + (rh.x - re.x) * 0.3, rty = rh.y + (rh.y - re.y) * 0.3;
-    if (segsCross(le.x, le.y, ltx, lty, re.x, re.y, rtx, rty)) return true;
-    const span = Math.max(0.08, Math.abs(rs.x - ls.x));
-    const topY = Math.min(ls.y, rs.y) - span * 0.65, botY = Math.max(ls.y, rs.y) + span * 1.45;
-    const inChest = lh.y >= topY && lh.y <= botY && rh.y >= topY && rh.y <= botY;
-    const sign = Math.sign(rs.x - ls.x) || 1;
-    return inChest && ((rh.x - lh.x) * sign <= span * 0.14) && Math.hypot(lh.x - rh.x, lh.y - rh.y) < span * 1.28;
+    const { lElbow: le, rElbow: re, lHand: lh, rHand: rh } = j;
+    if (Math.min(le.vis, re.vis, lh.vis, rh.vis) < 0.35) return false;
+    const B = chestBox(j), { span, cx, sy, sign } = B;
+    const side = (p) => (p.x - cx) * sign; // 음수 = 왼어깨 쪽, 양수 = 오른어깨 쪽
+    // 1) 손목 엇갈림: 왼손은 오른쪽으로, 오른손은 왼쪽으로 중심선을 넘어감
+    if (side(lh) < span * 0.04 || side(rh) > -span * 0.04) return false;
+    // 2) 팔꿈치는 각자 제자리 쪽, 어깨보다 아래 (머리 위 교차 제외)
+    if (side(le) > span * 0.15 || side(re) < -span * 0.15) return false;
+    if (le.y < sy - span * 0.1 || re.y < sy - span * 0.1) return false;
+    // 3) 두 손이 몸 앞(얼굴 아래 ~ 명치) 범위 안, 서로 가까이
+    const inFront = (p) => p.y >= sy - span * 0.55 && p.y <= sy + span * 1.25 && Math.abs(p.x - cx) <= span * 0.9;
+    if (!inFront(lh) || !inFront(rh)) return false;
+    if (Math.hypot(lh.x - rh.x, lh.y - rh.y) > span * 1.15) return false;
+    // 4) 팔뚝(팔꿈치→손 끝)이 실제로 교차하고, 교차점이 가슴 앞 상자 안
+    const ltx = lh.x + (lh.x - le.x) * 0.25, lty = lh.y + (lh.y - le.y) * 0.25;
+    const rtx = rh.x + (rh.x - re.x) * 0.25, rty = rh.y + (rh.y - re.y) * 0.25;
+    if (!segsCross(le.x, le.y, ltx, lty, re.x, re.y, rtx, rty)) return false;
+    const d1x = ltx - le.x, d1y = lty - le.y, d2x = rtx - re.x, d2y = rty - re.y;
+    const den = d1x * d2y - d1y * d2x; if (Math.abs(den) < 1e-6) return false;
+    const u = ((re.x - le.x) * d2y - (re.y - le.y) * d2x) / den;
+    const ix = le.x + d1x * u, iy = le.y + d1y * u;
+    return ix >= B.x0 && ix <= B.x1 && iy >= B.y0 && iy <= B.y1;
+  }
+  // 베다가 순간적으로 스치는 교차는 무시: 2프레임 이상 연속(약 30ms) 유지돼야 가드
+  function stableXCross(j, pi, t) {
+    const st = motion.xc[pi] || (motion.xc[pi] = { n: 0, t0: 0 });
+    if (!checkXCross(j)) { st.n = 0; return false; }
+    if (st.n++ === 0) st.t0 = t;
+    return guarding(pi, t) || (st.n >= 2 && t - st.t0 >= 25);
   }
   let toastTid = null;
   function toast(msg, ms = 3000) {
@@ -227,7 +258,7 @@
   }
   const mkBlade = (pi, isLeft) => ({ pi, isLeft, active: false, x: 0, y: 0, px: 0, py: 0, spd: 0, trail: [], lastCost: 0 });
   const motion = {
-    camOn: false, engine: 'TOUCH', landmarker: null, lastVid: -1, reach: 1.5, minSlash: 11, poses: [],
+    camOn: false, engine: 'TOUCH', landmarker: null, lastVid: -1, reach: 1.5, minSlash: 11, poses: [], xc: [],
     blades: { l0: mkBlade(0, true), r0: mkBlade(0, false), l1: mkBlade(1, true), r1: mkBlade(1, false), t0a: mkBlade(0, false), t0b: mkBlade(0, true), t1a: mkBlade(1, false), t1b: mkBlade(1, true) },
     opt: document.createElement('canvas'), prevGray: null, fps: 60, frames: 0, lastFps: now()
   };
@@ -297,7 +328,7 @@
         else if (poses.length === 1) poses[0].pi = poses[0].cx < 0.5 ? 0 : 1;
         poses.forEach((j, k) => {
           const pi = opt.coop ? (j.pi ?? k) : 0; j.pi = pi;
-          if (checkXCross(j)) poseGuard(pi, t);
+          if (stableXCross(j, pi, t)) poseGuard(pi, t);
           if (j.lHand.vis > 0.2) { const p = mapHand(j.lHand.x, j.lHand.y); pushBlade(motion.blades['l' + pi], p.x, p.y, t); }
           if (j.rHand.vis > 0.2) { const p = mapHand(j.rHand.x, j.rHand.y); pushBlade(motion.blades['r' + pi], p.x, p.y, t); }
         });
@@ -331,6 +362,8 @@
     for (const j of motion.poses) {
       const g = guarding(j.pi, t), col = opt.coop ? PCOL[j.pi].main : null;
       const ln = (a, b, cl, lw) => { c.strokeStyle = cl; c.lineWidth = lw; c.lineCap = 'round'; c.beginPath(); c.moveTo(a.x * w, a.y * h); c.lineTo(b.x * w, b.y * h); c.stroke(); };
+      const B = chestBox(j); c.save(); c.setLineDash([5, 4]); c.strokeStyle = g ? 'rgba(250,204,21,.9)' : 'rgba(250,204,21,.35)'; c.lineWidth = 2;
+      c.strokeRect(B.x0 * w, B.y0 * h, (B.x1 - B.x0) * w, (B.y1 - B.y0) * h); c.restore();
       ln(j.lShoulder, j.rShoulder, '#94a3b8', 2.5); ln(j.lShoulder, j.lElbow, col || '#38bdf8', 3.5); ln(j.lElbow, j.lHand, g ? '#facc15' : col || opt.theme.l, 5);
       ln(j.rShoulder, j.rElbow, col || '#fb7185', 3.5); ln(j.rElbow, j.rHand, g ? '#facc15' : col || opt.theme.r, 5);
       if (opt.coop) { c.fillStyle = col; c.font = '900 14px sans-serif'; c.fillText(PCOL[j.pi].name, j.cx * w - 8, Math.min(j.lShoulder.y, j.rShoulder.y) * h - 30); }
@@ -2133,7 +2166,7 @@
     loadOpt(); buildHomeUI(); bindUI(); renderLB();
     $('loadScreen').classList.add('hidden');
     game.state = 'HOME'; showHome(false);
-    window.HY_DEBUG = { game, P, STAGES, ROUTE, M, opt, IMG, BG, motion, startCampaign, startWarmup, spawnMon, spawnSurvivor, cutLine, enemyStrike, geom, monHitShape, heartOf, rootShape, pickChoice, applyModeUI, openLB, classOf, guarding, setSpeed: (v) => { timeScale = v; } };
+    window.HY_DEBUG = { checkXCross, stableXCross, game, P, STAGES, ROUTE, M, opt, IMG, BG, motion, startCampaign, startWarmup, spawnMon, spawnSurvivor, cutLine, enemyStrike, geom, monHitShape, heartOf, rootShape, pickChoice, applyModeUI, openLB, classOf, guarding, setSpeed: (v) => { timeScale = v; } };
   }
   boot();
 })();
