@@ -2015,6 +2015,7 @@
       for (let i = 0; i < n; i++) entries.push({ score: P[i].score, kills: P[i].kills, combo: P[i].maxCombo, sec: Math.round(game.elapsed), rank: rankOf(P[i].score, win, opt.coop), mode: opt.coop ? '2P' : '1P', rescued: P[i].rescued });
       pending = { entries, saved: false };
       const routeTxt = game.route.filter((v) => v != null).map((i) => STAGES[i].short).join(' → ');
+      $('prizeWin').classList.toggle('show', !!win);
       $('lbTitle').textContent = win ? (opt.coop ? '🚁 2인 협동 탈출 성공!' : '🚁 HY 캠퍼스 탈출 성공!') : `💀 ${curSt().short}에서 감염됨`;
       $('lbSub').textContent = `경로: ${routeTxt}`;
       $('resScore').textContent = team.toLocaleString(); $('resKills').textContent = `${game.killsTotal}체`;
@@ -2026,7 +2027,7 @@
       $('lbNameInput2').classList.toggle('hidden', !opt.coop);
       $('lbNameInput').placeholder = opt.coop ? '1P 학년 반 이름' : '학년 반 이름 (예: 2학년 3반 김HY)';
       badge.textContent = `${opt.coop ? rankOf(team / 2, win, true) : entries[0].rank}급`; badge.classList.remove('hidden'); box.classList.remove('hidden'); $('lbForm').classList.remove('hidden');
-    } else { $('lbTitle').textContent = '🏆 HY 생존자 명예의 전당'; $('lbSub').textContent = '개인 랭킹 · 반 대항전 (상위 5명 합산)'; badge.classList.add('hidden'); box.classList.add('hidden'); }
+    } else { $('prizeWin').classList.remove('show'); $('lbTitle').textContent = '🏆 HY 생존자 명예의 전당'; $('lbSub').textContent = '개인 랭킹 · 반 대항전 (상위 5명 합산)'; badge.classList.add('hidden'); box.classList.add('hidden'); }
     renderLB(); $('lbModal').classList.remove('hidden');
   }
 
